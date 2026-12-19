@@ -5,6 +5,11 @@ Kural: Her yeni alan aynı karar formatını kullanır: **olasılık (%) · risk
 güvenilirlik karnesi. Geçmiş testi geçemeyen sinyal yalnızca "izleme" olarak gösterilir.
 
 ## Sıradaki adımlar (gece işinin ilk sonuçları değerlendirildikten sonra)
+00. **İşlem döngüsü (öncelik 1):** üçlü bariyer modeli – endekse GÖRELİ getiri, bariyerler ±2×aylık oynaklık (sabit,
+    optimize edilmez), tutma süreleri 1/3/6 ay. Çıktılar: P(yükseliş önce), P(düşüş önce), P(süre doldu), beklenen getiri.
+    Fırsat listesi (profile göre en güçlü 3-4 hisse; giriş aralığı, hedef, stop, beklenen süre),
+    çıkış radarı (yeşil/sarı/kırmızı; iz süren stop zirve−2σ, sarıda zirve−1σ), strateji testi
+    (aylık giriş + radar/stop çıkışları + komisyon; zirveye göre satış verimi). 12 aylık ufuk kaldırılır.
 0a. **Canlı karne / gerçekleşen sonuçlar:** arşivlenen her sinyalin ufku dolunca gerçek sonuçla karşılaştırılması;
     "geçmiş testte %X → canlıda %Y" tablosu; canlı isabet belirgin düşerse o ufuk otomatik "izleme" moduna geçer.
     Hisse sinyallerine bootstrap fark testi, karneye işlem maliyeti, hayatta kalma yanılgısı uyarısı.
