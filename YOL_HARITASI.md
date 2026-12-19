@@ -13,7 +13,9 @@ güvenilirlik karnesi. Geçmiş testi geçemeyen sinyal yalnızca "izleme" olara
 0a. **Canlı karne / gerçekleşen sonuçlar:** arşivlenen her sinyalin ufku dolunca gerçek sonuçla karşılaştırılması;
     "geçmiş testte %X → canlıda %Y" tablosu; canlı isabet belirgin düşerse o ufuk otomatik "izleme" moduna geçer.
     Hisse sinyallerine bootstrap fark testi, karneye işlem maliyeti, hayatta kalma yanılgısı uyarısı.
-0b. **Bildirim:** portföydeki pozisyonda sinyal değişimi / zarar durdur / kâr al yaklaşınca gece işinden e-posta veya Telegram.
+0b. **Bildirim (e-posta, Gmail uygulama şifresiyle; secrets: MAIL_USER, MAIL_APP_PASSWORD, MAIL_TO):** gece işi sonunda
+    giriş tetikleyicileri (fırsat listesi) ve çıkış tetikleyicileri (radar sarı/kırmızı, stop) varsa tek bir özet e-posta.
+0c. **Dolar ve altın için de giriş/çıkış radarı:** TCMB/Fed açıklamaları, CDS, kur baskısı, küresel risk iştahı.
 1. Model ekleri – 1. grup: sektör momentumu, hisseye özgü oynaklık, VIX / ABD faiz eğrisi / kredi primi / dolar endeksi / Brent, TCMB faiz değişimi
 2. Eurobond alanı: başa baş kur hesaplayıcısı, Eurobond vs dolar mevduatı vs TL faiz, Eurobond'u dağılım modeline 6. varlık olarak ekleme (banka üzerinden alım)
 3. Gelecek temaları menüsü (Midas ile doğrudan ABD hissesi):
