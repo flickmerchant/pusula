@@ -111,6 +111,7 @@ def update_tone(market: str, force: bool = False, budget_min: float = 45):
         q = MARKETS[market]["market_query"] if t == "__MARKET__" else gdelt.company_query(n, market)
         start = pd.Timestamp(TONE_START) if t not in have else end - pd.DateOffset(months=4)
         d = gdelt.tone_and_volume(q, start, end)
+        log.info("Ton %s %s: %d ay", market, t, len(d))
         if d.empty:
             continue
         d = d.reset_index().rename(columns={"index": "month"})

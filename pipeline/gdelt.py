@@ -33,7 +33,10 @@ def _get(params: dict, retries: int = 4) -> dict | None:
                 continue
             r.raise_for_status()
             txt = r.text.strip()
-            if not txt or not txt.startswith("{"):
+            if not txt:
+                return {}
+            if not txt.startswith("{"):
+                log.warning("GDELT yanıtı JSON değil (%s): %s", params.get("query"), txt[:150])
                 return None  # GDELT sorgu hatalarını düz metin olarak döndürür
             return r.json()
         except Exception as e:  # ağ hatası: biraz bekleyip tekrar dene
