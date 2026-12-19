@@ -26,13 +26,17 @@ t["En güvenilen %20"] = t["ust20_basari"].map(sg.fmt_pct)
 t["En az güvenilen %20"] = t["alt20_basari"].map(sg.fmt_pct)
 t["Fark (puan)"] = ((t["ust20_basari"] - t["alt20_basari"]) * 100).round(0)
 t["AUC"] = t["auc"].round(3)
+t["Kesit AUC"] = t["auc_kesit"].round(3) if "auc_kesit" in t else None
+t["Sıralama tutarlılığı"] = t["ic_pozitif_oran"].map(lambda x: sg.fmt_pct(x)) if "ic_pozitif_oran" in t else None
 t["Olasılık kalitesi"] = ((1 - t["brier"] / t["brier_temel"]) * 100).round(1).map(lambda x: f"{x:+.1f}%")
 t["Üst grup medyan fazla getiri"] = t["ust20_fazla_getiri"].map(lambda x: sg.fmt_pct(x, 1))
-st.dataframe(t[["Ufuk", "Model", "Genel oran", "En güvenilen %20", "En az güvenilen %20", "Fark (puan)", "AUC",
+st.dataframe(t[["Ufuk", "Model", "Genel oran", "En güvenilen %20", "En az güvenilen %20", "Fark (puan)", "AUC", "Kesit AUC", "Sıralama tutarlılığı",
                 "Olasılık kalitesi", "Üst grup medyan fazla getiri"]], hide_index=True, width="stretch")
 with st.expander("Nasıl okunur?"):
     st.markdown(
         "- **Fark (puan):** Modelin en çok ve en az güvendiği hisseler arasındaki başarı farkı. 10 puan ve üstü anlamlı bir ayrım demek.\n"
+        "- **Kesit AUC:** Aynı gün hisseleri birbirinden ayırma gücü (piyasanın genel yönünden bağımsız). Hisse SEÇİMİ için asıl ölçü bu.\n"
+        "- **Sıralama tutarlılığı:** Modelin sıralamasının gerçekleşen getirilerle aynı yönde olduğu dönemlerin oranı. %50 üstü iyi.\n"
         "- **AUC:** 0,50 yazı tura; 0,55 üstü hisse seçiminde gerçek bir avantaj sayılır; 0,65 üstü şüphe uyandırır (veri hatası olabilir).\n"
         "- **Olasılık kalitesi:** Modelin olasılıkları, herkese genel oranı söylemekten ne kadar daha isabetli. Pozitif = iyi.\n"
         "- **Haberli / Habersiz:** Aynı model haber verisiyle ve haber verisi olmadan. Haberli sürüm kazanamıyorsa haber analizine güvenme.")

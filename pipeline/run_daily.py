@@ -88,7 +88,7 @@ def tl_rate() -> pd.Series | None:
 
 
 @step("gdelt_ton")
-def update_tone(market: str, force: bool = False, budget_min: float = 45):
+def update_tone(market: str, force: bool = False, budget_min: float = 20):
     """Şirket başına aylık ton/haber hacmi. Eksik şirketler için 2017'den, diğerleri için son 4 ay."""
     hist = read(f"tone_{market}")
     meta_f = DATA / "tone_meta.json"
@@ -158,15 +158,37 @@ def recent_headlines(market: str, budget_min: float = 15) -> pd.DataFrame:
                 continue
             except Exception as e:
                 log.warning("Finnhub %s: %s", t, e)
-        a = gdelt.articles(gdelt.company_query(n, market), start, end, max_records=40)
-        for _, r in a.iterrows():
-            rows.append({"ticker": t, **r.to_dict()})
+        rows.extend(_google_news(t, n, market, start))
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df = df.drop_duplicates(["ticker", "title"])
     df["sent"] = sentiment.score_titles(df)
     return df
+
+
+def _google_news(ticker: str, name: str, market: str, start) -> list[dict]:
+    """Google Haberler RSS: şirket adına göre son haber başlıkları (hızlı, anahtar gerektirmez)."""
+    import feedparser
+    from urllib.parse import quote
+
+    lang = "hl=tr&gl=TR&ceid=TR:tr" if market == "TR" else "hl=en-US&gl=US&ceid=US:en"
+    q = quote(f'"{name}"' + (" hisse" if market == "TR" else " stock"))
+    try:
+        d = feedparser.parse(f"https://news.google.com/rss/search?q={q}&{lang}", agent="Mozilla/5.0 Pusula")
+    except Exception as e:
+        log.warning("Google Haberler %s: %s", ticker, e)
+        return []
+    out = []
+    for e in d.entries[:30]:
+        ts = e.get("published_parsed")
+        dt_ = pd.Timestamp(*ts[:6]) if ts else pd.NaT
+        if pd.notna(dt_) and dt_ < start:
+            continue
+        out.append({"ticker": ticker, "date": dt_, "title": e.get("title", ""), "url": e.get("link", ""),
+                    "domain": (e.get("source") or {}).get("title", ""), "language": "turkish" if market == "TR" else "english"})
+    time.sleep(0.5)
+    return out
 
 
 def merge_sentiment(market: str, heads: pd.DataFrame | None):

@@ -15,7 +15,7 @@ import requests
 
 log = logging.getLogger("gdelt")
 URL = "https://api.gdeltproject.org/api/v2/doc/doc"
-WAIT = 5.5
+WAIT = 6.5
 _last = [0.0]
 
 
@@ -29,7 +29,8 @@ def _get(params: dict, retries: int = 2) -> dict | None:
             r = requests.get(URL, params={**params, "format": "json"}, timeout=30,
                              headers={"User-Agent": "Pusula research app"})
             if r.status_code == 429:
-                time.sleep(15 * (i + 1))
+                log.warning("GDELT hız sınırı (429), bekleniyor: %s", params.get("query"))
+                time.sleep(20 * (i + 1))
                 continue
             r.raise_for_status()
             txt = r.text.strip()

@@ -186,7 +186,15 @@ def evaluate(oos: pd.DataFrame) -> tuple[dict, Calibrator | None, pd.DataFrame]:
     # aylık kesitte en yüksek %20 ve en düşük %20
     oos["q"] = oos.groupby("date")["p_raw"].transform(lambda s: pd.qcut(s.rank(method="first"), 5, labels=False) if len(s) >= 5 else np.nan)
     top, bot = oos[oos.q == 4], oos[oos.q == 0]
+    # kesitsel ölçüler: aynı tarihte hisseleri birbirinden ayırabiliyor mu? (piyasa zamanlamasından bağımsız)
+    def _auc(g):
+        return roc_auc_score(g["y"], g["p_raw"]) if g["y"].nunique() == 2 and len(g) >= 10 else np.nan
+    per_date_auc = oos.groupby("date").apply(_auc).dropna()
+    ic = oos.groupby("date").apply(lambda g: g["p_raw"].corr(g["ex"], method="spearman") if len(g) >= 10 else np.nan).dropna()
     metrics = {
+        "auc_kesit": float(per_date_auc.mean()) if len(per_date_auc) else np.nan,
+        "ic": float(ic.mean()) if len(ic) else np.nan,
+        "ic_pozitif_oran": float((ic > 0).mean()) if len(ic) else np.nan,
         "n": int(len(oos)),
         "temel_oran": float(oos["y"].mean()),
         "auc": float(roc_auc_score(oos["y"], oos["p_raw"])),
