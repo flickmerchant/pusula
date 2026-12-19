@@ -51,9 +51,12 @@ def _fmt(d: dt.date | pd.Timestamp) -> str:
     return pd.Timestamp(d).strftime("%Y%m%d%H%M%S")
 
 
-def _timeline(query: str, mode: str, start, end) -> pd.Series:
+def _timeline(query: str, mode: str, start, end) -> pd.Series | None:
+    """None = istek başarısız; boş seri = istek başarılı ama haber yok."""
     js = _get({"query": query, "mode": mode, "startdatetime": _fmt(start), "enddatetime": _fmt(end)})
-    if not js or not js.get("timeline"):
+    if js is None:
+        return None
+    if not js.get("timeline"):
         return pd.Series(dtype=float)
     data = js["timeline"][0].get("data", [])
     if not data:
@@ -65,15 +68,16 @@ def _timeline(query: str, mode: str, start, end) -> pd.Series:
 def tone_and_volume(query: str, start, end) -> pd.DataFrame:
     """Aylık ortalama ton ve aylık haber sayısı. Uzun aralık sorunlu olursa yıllık parçalara böler."""
     tone = _timeline(query, "TimelineTone", start, end)
+    if tone is None and (pd.Timestamp(end) - pd.Timestamp(start)).days > 400:
+        # uzun aralık reddedildiyse 2 yıllık parçalara böl (yalnızca hata durumunda)
+        parts = [_timeline(query, "TimelineTone", y0, min(y0 + pd.DateOffset(years=2), pd.Timestamp(end)))
+                 for y0 in pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="2YS")]
+        parts = [p for p in parts if p is not None]
+        tone = pd.concat(parts) if parts else None
+    if tone is None or tone.empty:
+        return pd.DataFrame(columns=["tone", "articles"])  # haber yoksa hacim sorgusuna gerek yok
     vol = _timeline(query, "TimelineVolRaw", start, end)
-    if tone.empty and (pd.Timestamp(end) - pd.Timestamp(start)).days > 400:
-        parts_t, parts_v = [], []
-        for y0 in pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="YS"):
-            y1 = min(y0 + pd.DateOffset(years=1), pd.Timestamp(end))
-            parts_t.append(_timeline(query, "TimelineTone", y0, y1))
-            parts_v.append(_timeline(query, "TimelineVolRaw", y0, y1))
-        tone = pd.concat(parts_t) if parts_t else tone
-        vol = pd.concat(parts_v) if parts_v else vol
+    vol = vol if vol is not None else pd.Series(dtype=float)
     out = pd.DataFrame({
         "tone": tone.resample("ME").mean() if not tone.empty else pd.Series(dtype=float),
         "articles": vol.resample("ME").sum() if not vol.empty else pd.Series(dtype=float),

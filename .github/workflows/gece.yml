@@ -15,7 +15,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +36,7 @@ jobs:
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
         run: python -m pipeline.run_daily
       - name: Sonuçları kaydet
+        if: always()
         run: |
           git config user.name "pusula-bot"
           git config user.email "pusula-bot@users.noreply.github.com"

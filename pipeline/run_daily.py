@@ -88,7 +88,7 @@ def tl_rate() -> pd.Series | None:
 
 
 @step("gdelt_ton")
-def update_tone(market: str, force: bool = False):
+def update_tone(market: str, force: bool = False, budget_min: float = 45):
     """Şirket başına aylık ton/haber hacmi. Eksik şirketler için 2017'den, diğerleri için son 4 ay."""
     hist = read(f"tone_{market}")
     meta_f = DATA / "tone_meta.json"
@@ -100,8 +100,14 @@ def update_tone(market: str, force: bool = False):
     end = pd.Timestamp.today().normalize()
     have = set(hist["ticker"]) if not hist.empty else set()
     frames = []
-    items = [(t, n) for t, n, _ in MARKETS[market]["stocks"]] + [("__MARKET__", None)]
+    items = [("__MARKET__", None)] + [(t, n) for t, n, _ in MARKETS[market]["stocks"]]
+    deadline = time.time() + budget_min * 60
+    complete = True
     for t, n in items:
+        if time.time() > deadline:  # süre bitti: kalanlar sonraki gece tamamlanır
+            complete = False
+            log.warning("Ton güncellemesi süre sınırında durdu; kalanlar sonraki çalıştırmada")
+            break
         q = MARKETS[market]["market_query"] if t == "__MARKET__" else gdelt.company_query(n, market)
         start = pd.Timestamp(TONE_START) if t not in have else end - pd.DateOffset(months=4)
         d = gdelt.tone_and_volume(q, start, end)
@@ -110,13 +116,22 @@ def update_tone(market: str, force: bool = False):
         d = d.reset_index().rename(columns={"index": "month"})
         d["ticker"] = t
         frames.append(d)
+        if len(frames) % 20 == 0:  # ara kayıt
+            _save_tone(hist, frames, market)
     if frames:
         new = pd.concat(frames)
         hist = pd.concat([hist, new]).drop_duplicates(["ticker", "month"], keep="last") if not hist.empty else new
         write(hist, f"tone_{market}")
-    meta[market] = dt.date.today().isoformat()
-    meta_f.write_text(json.dumps(meta))
+    if complete:
+        meta[market] = dt.date.today().isoformat()
+        meta_f.write_text(json.dumps(meta))
     return hist
+
+
+def _save_tone(hist, frames, market):
+    new = pd.concat(frames)
+    out = pd.concat([hist, new]).drop_duplicates(["ticker", "month"], keep="last") if not hist.empty else new
+    write(out, f"tone_{market}")
 
 
 @step("son_basliklar")
