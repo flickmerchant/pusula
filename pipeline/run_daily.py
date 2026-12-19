@@ -136,12 +136,16 @@ def _save_tone(hist, frames, market):
 
 
 @step("son_basliklar")
-def recent_headlines(market: str) -> pd.DataFrame:
+def recent_headlines(market: str, budget_min: float = 15) -> pd.DataFrame:
+    deadline = time.time() + budget_min * 60
     end = pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
     start = end - pd.Timedelta(days=31)
     rows = []
     fkey = os.environ.get("FINNHUB_API_KEY")
     for t, n, _ in MARKETS[market]["stocks"]:
+        if time.time() > deadline:
+            log.warning("Başlık toplama süre sınırında durdu")
+            break
         if market == "US" and fkey:
             try:
                 r = requests.get("https://finnhub.io/api/v1/company-news", timeout=20, params={

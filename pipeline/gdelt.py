@@ -19,14 +19,14 @@ WAIT = 5.5
 _last = [0.0]
 
 
-def _get(params: dict, retries: int = 4) -> dict | None:
+def _get(params: dict, retries: int = 2) -> dict | None:
     for i in range(retries):
         gap = time.time() - _last[0]
         if gap < WAIT:
             time.sleep(WAIT - gap)
         _last[0] = time.time()
         try:
-            r = requests.get(URL, params={**params, "format": "json"}, timeout=60,
+            r = requests.get(URL, params={**params, "format": "json"}, timeout=30,
                              headers={"User-Agent": "Pusula research app"})
             if r.status_code == 429:
                 time.sleep(15 * (i + 1))
