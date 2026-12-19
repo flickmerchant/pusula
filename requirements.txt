@@ -1,0 +1,10 @@
+streamlit>=1.50
+pandas>=2.1
+numpy>=1.26
+scikit-learn>=1.4
+plotly>=5.20
+yfinance>=0.2.50
+evdspy>=2.0
+tefas-crawler>=0.5
+feedparser>=6.0
+requests>=2.31
