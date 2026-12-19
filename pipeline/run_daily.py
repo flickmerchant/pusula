@@ -69,6 +69,9 @@ def download_prices(market: str):
     close, vol = df["Close"].copy(), df["Volume"].copy()
     close.index = pd.to_datetime(close.index).tz_localize(None)
     vol.index = close.index
+    keep = close[m["index"]].notna()  # endeksin henüz oluşmamış son satırını (ör. hafta sonu) at
+    last = keep[keep].index.max()
+    close, vol = close.loc[:last], vol.loc[:last]
     if market == "TR":  # BIST100'ün 2020'deki 100'e bölünmesini düzelt
         from core.data import _fix_redenomination
         close[m["index"]] = _fix_redenomination(close[m["index"]]).reindex(close.index)

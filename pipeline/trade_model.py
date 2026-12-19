@@ -34,6 +34,7 @@ def adj_edge(pu, pdn, base_up, base_dn):
 # ----------------------------------------------------------------------------
 def barrier_labels(close: pd.DataFrame, index: pd.Series, dates: pd.DatetimeIndex, horizons=TB_HORIZONS) -> pd.DataFrame:
     """(tarih, hisse) için her ufukta: etiket (1 yükseliş, -1 düşüş, 0 süre), bariyer genişliği, çıkış günü, göreli getiri."""
+    close = close.ffill(limit=5)  # tatil / eksik son satır nedeniyle bugünün bariyeri boş kalmasın
     idx = index.reindex(close.index).ffill()
     pos = close.index.get_indexer(dates, method="ffill")
     rows = []
