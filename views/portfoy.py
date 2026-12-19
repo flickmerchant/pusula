@@ -140,6 +140,16 @@ for _, r in ev.iterrows():
         alerts.append(f"⚡ **{name}** bu hafta olağan dışı hareket etti: {ui.pct(r['haftalik'])} (normal aralık ±%{r['haftalik_bant']*100:.0f}).")
     elif pd.notna(r["gunluk_bant"]) and pd.notna(r["gunluk"]) and abs(r["gunluk"]) > r["gunluk_bant"]:
         alerts.append(f"⚡ **{name}** bugün olağan dışı hareket etti: {ui.pct(r['gunluk'])}.")
+    m_ = MK.get(r["tur"])
+    if m_:
+        tb = sigdata[m_]["tb_signals"]
+        x = tb[(tb.ticker == stock_key(r["tur"], r["sembol"])) & (tb.ufuk == "1a")] if not tb.empty else tb
+        if len(x):
+            stt = sg.radar_state(x.iloc[0]["avantaj"])
+            if stt.startswith("🔴"):
+                alerts.append(f"🔴 **{name}** çıkış radarı KIRMIZI: düşüş olasılığı baskın ({sg.fmt_pct(x.iloc[0]['p_dusus'])}). Satmayı değerlendir.")
+            elif stt.startswith("🟡"):
+                alerts.append(f"🟡 **{name}** çıkış radarı SARI: düşüş riski genel oranın üstünde; stopu daralt.")
     now, then = stock_signals(r["tur"], r["sembol"], r["ilk_alim"])
     for k in ["1a", "3a"]:
         if k in now and k in then and sg.label(now[k]) != sg.label(then[k]):

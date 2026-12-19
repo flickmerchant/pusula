@@ -8,6 +8,7 @@ from core import ui  # noqa: E402
 pages = {
     "Genel": [
         st.Page("views/oneri.py", title="Öneri", icon="🧭", default=True),
+        st.Page("views/firsatlar.py", title="Fırsatlar & Radar", icon="🎯"),
         st.Page("views/piyasa.py", title="Piyasa Özeti", icon="📊"),
     ],
     "Varlıklar": [

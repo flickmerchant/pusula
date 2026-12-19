@@ -25,7 +25,8 @@ def load(market: str) -> dict:
         return pd.read_parquet(f) if f.exists() else pd.DataFrame()
 
     status = json.loads((DATA / "status.json").read_text()) if (DATA / "status.json").exists() else {}
-    out = {k: rd(k) for k in ["signals", "eval", "calib", "risk", "prices", "headlines", "sent", "tone", "sighist", "names"]}
+    out = {k: rd(k) for k in ["signals", "eval", "calib", "risk", "prices", "headlines", "sent", "tone", "sighist", "names",
+                              "tb_signals", "tb_eval", "tb_curve", "tb_trades", "tb_hist"]}
     # eski sürüm verisiyle uyum: 1,3,6,12 (ay) -> "1a","3a",...
     old = {1: "1a", 3: "3a", 6: "6a", 12: "12a"}
     for k in ["signals", "eval", "calib", "sighist"]:
@@ -90,3 +91,23 @@ def fmt_pct(x, digits=0):
         return "–"
     s = f"{abs(x)*100:.{digits}f}".replace(".", ",")
     return f"-%{s}" if x < 0 else f"%{s}"
+
+
+RED = -0.03
+NYSE = {"BRK-B", "JPM", "V", "MA", "LLY", "UNH", "JNJ", "XOM", "PG", "KO", "HD", "BAC", "DIS", "NKE", "MCD", "CAT", "GE",
+        "BA", "AXP", "GS", "MS", "ABBV", "MRK", "PFE", "TMO", "ORCL", "CRM", "IBM", "ANET", "DELL", "UBER", "NET",
+        "SNOW", "NOW", "TSM", "VST", "VRT"}
+
+
+def radar_state(edge: float) -> str:
+    if pd.isna(edge):
+        return "–"
+    return "🟢 Devam" if edge >= 0 else ("🟡 Dikkat" if edge > RED else "🔴 Çık")
+
+
+def gf_link(ticker: str) -> str:
+    t = ticker.upper()
+    if t.endswith(".IS"):
+        return f"https://www.google.com/finance/quote/{t[:-3]}:IST"
+    ex = "NYSE" if t in NYSE else "NASDAQ"
+    return f"https://www.google.com/finance/quote/{t.replace('-', '.')}:{ex}"

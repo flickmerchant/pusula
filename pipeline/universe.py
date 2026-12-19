@@ -80,7 +80,7 @@ MARKETS = {
 }
 
 # ufuk anahtarı -> işlem günü. Kısa ufuklar haftalık, uzunlar aylık örneklemeyle eğitilir.
-HORIZONS = {"1g": 1, "1h": 5, "1a": 21, "3a": 63, "6a": 126, "12a": 252}
+HORIZONS = {"1g": 1, "1h": 5, "1a": 21, "3a": 63, "6a": 126}
 HORIZON_LABELS = {"1g": "1 gün", "1h": "1 hafta", "1a": "1 ay", "3a": "3 ay", "6a": "6 ay", "12a": "12 ay"}
 SHORT = {"1g", "1h"}
 

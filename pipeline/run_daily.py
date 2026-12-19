@@ -21,7 +21,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline import gdelt, sentiment, stock_model  # noqa: E402
+from pipeline import gdelt, sentiment, stock_model, trade_model  # noqa: E402
 from pipeline.universe import HORIZONS, MARKETS, SHORT, names  # noqa: E402
 
 DATA = ROOT / "data"
@@ -268,6 +268,62 @@ def train_market(market: str, close: pd.DataFrame, vol: pd.DataFrame, tl: pd.Ser
     write(recent, f"prices_{market}")
     write(pd.DataFrame({"ticker": list(stock_names), "isim": list(stock_names.values())}), f"names_{market}")
     STATUS[f"son_veri_{market}"] = str(today.date())
+    run_trade_model(market, close[stocks], vol.reindex(columns=stocks), idx, fx, tl, news, mkt_tone)
+    return True
+
+
+@step("islem_dongusu")
+def run_trade_model(market, close, vol, idx, fx, tl, news, mkt_tone):
+    """Üçlü bariyer: fırsat listesi, çıkış radarı ve strateji testi."""
+    base = stock_model.build_panel(close, vol, idx, fx, tl, news, mkt_tone, {}, "W-FRI")
+    dates = pd.DatetimeIndex(sorted(base["date"].unique()))
+    labels = trade_model.barrier_labels(close, idx, dates)
+    panel = base.merge(labels, on=["date", "ticker"], how="left")
+    fxs = fx.reindex(close.index).ffill() if fx is not None else pd.Series(1.0, index=close.index)
+    P = close.mul(fxs, axis=0).ffill()
+    I = (idx.reindex(close.index).ffill() * fxs)
+    tl_daily = None
+    if tl is not None and len(tl.dropna()):
+        r = tl.reindex(close.index, method="ffill").bfill()
+        tl_daily = (1 + r) ** (1 / 252) - 1
+    feats = stock_model.PRICE_FEATS + stock_model.NEWS_FEATS
+    today = panel["date"].max()
+    now = panel[panel.date == today].set_index("ticker")
+    sig, ev, curves, trades = [], [], [], []
+    for h, n in trade_model.TB_HORIZONS.items():
+        oos = trade_model.walk_forward(panel, h, feats, n)
+        if oos.empty:
+            continue
+        m, cu, cd, _ = trade_model.evaluate(oos)
+        if not m:
+            continue
+        curve, tr, sm = trade_model.simulate(oos, cu, cd, P, I, tl_daily, n, m["temel_yukselis"], m["temel_dusus"])
+        ev.append({"piyasa": market, "ufuk": h, **m, **sm})
+        if len(curve):
+            cw = curve.resample("W-FRI").last().reset_index(names="date").melt(id_vars="date", var_name="seri", value_name="deger")
+            curves.append(cw.assign(ufuk=h))
+        if len(tr):
+            trades.append(tr.assign(ufuk=h))
+        pu, pdn, fs = trade_model.fit_final(panel, h, feats)
+        p_up = cu.predict(pu.predict_proba(now[fs])[:, 1])
+        p_dn = cd.predict(pdn.predict_proba(now[fs])[:, 1])
+        last_px = close.ffill().iloc[-1]
+        for t, a, b_, bw in zip(now.index, p_up, p_dn, now[f"b_{h}"]):
+            px = float(last_px.get(t, np.nan))
+            sig.append({"piyasa": market, "ticker": t, "ufuk": h, "p_yukselis": float(a), "p_dusus": float(b_),
+                        "avantaj": float(trade_model.adj_edge(a, b_, m["temel_yukselis"], m["temel_dusus"])), "temel_yukselis": m["temel_yukselis"], "temel_dusus": m["temel_dusus"],
+                        "bariyer": float(bw), "fiyat": px, "hedef": px * float(np.exp(bw)), "stop": px * float(np.exp(-bw))})
+    sig = pd.DataFrame(sig)
+    write(sig, f"tb_signals_{market}")
+    write(pd.DataFrame(ev), f"tb_eval_{market}")
+    write(pd.concat(curves) if curves else pd.DataFrame(), f"tb_curve_{market}")
+    if trades:
+        t_ = pd.concat(trades)
+        write(t_[t_["d1"] >= t_["d1"].max() - pd.Timedelta(days=730)], f"tb_trades_{market}")
+    hist = read(f"tb_hist_{market}")
+    snap = sig.assign(tarih=pd.Timestamp(close.index[-1]).normalize())[["tarih", "ticker", "ufuk", "p_yukselis", "p_dusus", "avantaj"]]
+    hist = pd.concat([hist, snap]).drop_duplicates(["tarih", "ticker", "ufuk"], keep="last") if not hist.empty else snap
+    write(hist, f"tb_hist_{market}")
     return True
 
 
