@@ -25,7 +25,15 @@ def load(market: str) -> dict:
         return pd.read_parquet(f) if f.exists() else pd.DataFrame()
 
     status = json.loads((DATA / "status.json").read_text()) if (DATA / "status.json").exists() else {}
-    return {k: rd(k) for k in ["signals", "eval", "calib", "risk", "prices", "headlines", "sent", "tone"]} | {"status": status}
+    out = {k: rd(k) for k in ["signals", "eval", "calib", "risk", "prices", "headlines", "sent", "tone", "sighist", "names"]}
+    # eski sürüm verisiyle uyum: 1,3,6,12 (ay) -> "1a","3a",...
+    old = {1: "1a", 3: "3a", 6: "6a", 12: "12a"}
+    for k in ["signals", "eval", "calib", "sighist"]:
+        if not out[k].empty and "ufuk" in out[k] and pd.api.types.is_numeric_dtype(out[k]["ufuk"]):
+            out[k]["ufuk"] = out[k]["ufuk"].map(old)
+    if not out["risk"].empty:
+        out["risk"] = out["risk"].rename(columns={f"kotu{a}": f"kotu{b}" for a, b in old.items()})
+    return out | {"status": status}
 
 
 def label(edge: float) -> str:

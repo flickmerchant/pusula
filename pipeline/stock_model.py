@@ -16,7 +16,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 
-PRICE_FEATS = ["r1", "r3", "r6", "r12", "rel3", "rel6", "rel12", "vol3", "vol_ratio", "rsi14", "ma50", "ma200",
+PRICE_FEATS = ["r1w", "r1", "r3", "r6", "r12", "rel3", "rel6", "rel12", "vol3", "vol_ratio", "rsi14", "ma50", "ma200",
                "dd1y", "volu_ratio", "beta", "mkt_r3", "mkt_vol3", "fx_r3"]
 NEWS_FEATS = ["tone1", "tone_chg", "attn", "sent_mean", "sent_neg", "mkt_tone1"]
 TEST_START_YEAR = 2019
@@ -34,12 +34,13 @@ def _rsi(px: pd.Series, n: int = 14) -> pd.Series:
 
 def build_panel(close: pd.DataFrame, volume: pd.DataFrame, index: pd.Series, fx: pd.Series | None,
                 tl_rate_annual: pd.Series | None, news: pd.DataFrame | None, market_tone: pd.Series | None,
-                horizons: dict[int, int]) -> pd.DataFrame:
-    """Uzun formatta (ay sonu, hisse) paneli: göstergeler + her ufuk için hedef ve fazla getiri."""
+                horizons: dict[str, int], freq: str = "ME") -> pd.DataFrame:
+    """Uzun formatta (tarih, hisse) paneli: göstergeler + her ufuk için hedef ve fazla getiri.
+    horizons: {"1a": 21, ...} işlem günü cinsinden. freq: "ME" (ay sonu) ya da "W-FRI" (hafta sonu) örnekleme."""
     close = close.sort_index().ffill(limit=5)
     index = index.reindex(close.index).ffill()
     fxs = fx.reindex(close.index).ffill() if fx is not None else pd.Series(1.0, index=close.index)
-    me = close.resample("ME").last().index
+    me = close.resample(freq).last().index
     me = me[me < close.index[-1]].append(pd.DatetimeIndex([close.index[-1]]))  # son satır = bugün
     ret = close.pct_change(fill_method=None)
     iret = index.pct_change(fill_method=None)
@@ -64,7 +65,7 @@ def build_panel(close: pd.DataFrame, volume: pd.DataFrame, index: pd.Series, fx:
             continue
         r = ret[t]
         f = pd.DataFrame(index=close.index)
-        for k, n in [("r1", 21), ("r3", 63), ("r6", 126), ("r12", 252)]:
+        for k, n in [("r1w", 5), ("r1", 21), ("r3", 63), ("r6", 126), ("r12", 252)]:
             f[k] = p.pct_change(n, fill_method=None)
         for k, n in [("rel3", 63), ("rel6", 126), ("rel12", 252)]:
             f[k] = p.pct_change(n, fill_method=None) - index.pct_change(n, fill_method=None)
@@ -82,19 +83,16 @@ def build_panel(close: pd.DataFrame, volume: pd.DataFrame, index: pd.Series, fx:
         cov = r.rolling(252, min_periods=120).cov(iret)
         f["beta"] = cov / iret.rolling(252, min_periods=120).var()
         f["mkt_r3"], f["mkt_vol3"], f["fx_r3"] = mkt_r3, mkt_vol3, fx_r3
-        f = f.reindex(me, method="ffill")
-
-        # hedefler: TL bazında gelecek getiriler
-        p_tl = (p * fxs).reindex(me, method="ffill")
-        i_tl = idx_tl.reindex(me, method="ffill")
-        tl_m = tl_lvl.reindex(me, method="ffill") if tl_lvl is not None else None
-        for h in horizons:
-            fut = p_tl.shift(-h) / p_tl - 1
-            ifut = i_tl.shift(-h) / i_tl - 1
-            hurdle = ifut if tl_m is None else np.maximum(ifut, tl_m.shift(-h) / tl_m - 1)
-            f[f"fwd{h}"] = fut
+        # hedefler: TL bazında gelecek getiriler (günlük seride hesaplanıp örnekleme tarihlerine taşınır)
+        p_tl = p * fxs
+        for h, n in horizons.items():
+            fut = p_tl.shift(-n) / p_tl - 1
+            ifut = idx_tl.shift(-n) / idx_tl - 1
+            hurdle = ifut if tl_lvl is None else np.maximum(ifut, tl_lvl.shift(-n) / tl_lvl - 1)
             f[f"ex{h}"] = fut - hurdle
             f[f"y{h}"] = np.where(fut.isna() | hurdle.isna(), np.nan, (fut > hurdle).astype(float))
+        f = f.reindex(me, method="ffill")
+        f.loc[f.index[-1], [c for c in f.columns if c.startswith(("ex", "y"))]] = np.nan  # bugünün sonucu bilinmiyor
         f["ticker"] = t
         rows.append(f)
     panel = pd.concat(rows)
@@ -113,7 +111,8 @@ def build_panel(close: pd.DataFrame, volume: pd.DataFrame, index: pd.Series, fx:
         n["tone_chg"] = n["tone"] - n.groupby("ticker")["tone"].transform(prev)
         n["attn"] = n["articles"] / n.groupby("ticker")["articles"].transform(prev)
         n["per"] = pd.to_datetime(n["month"]).dt.to_period("M")
-        panel["per"] = panel["date"].dt.to_period("M")
+        lag = 0 if freq == "ME" else 1  # haftalık örneklemede ayın tamamını görmemek için önceki ayın haberi
+        panel["per"] = panel["date"].dt.to_period("M") - lag
         panel = panel.merge(n[["ticker", "per"] + company], on=["ticker", "per"], how="left").drop(columns="per")
     else:
         for c in company:
@@ -122,7 +121,7 @@ def build_panel(close: pd.DataFrame, volume: pd.DataFrame, index: pd.Series, fx:
         mt = market_tone.rename("mkt_tone1").to_frame()
         mt["per"] = pd.to_datetime(mt.index).to_period("M")
         mt = mt.groupby("per")["mkt_tone1"].mean().reset_index()
-        panel["per"] = panel["date"].dt.to_period("M")
+        panel["per"] = panel["date"].dt.to_period("M") - (0 if freq == "ME" else 1)
         panel = panel.merge(mt, on="per", how="left").drop(columns="per")
     else:
         panel["mkt_tone1"] = np.nan
@@ -142,7 +141,7 @@ def usable(df: pd.DataFrame, feats: list[str]) -> list[str]:
     return [c for c in feats if df[c].notna().mean() >= 0.05 and df[c].nunique(dropna=True) > 2]
 
 
-def walk_forward(panel: pd.DataFrame, h: int, feats: list[str]) -> pd.DataFrame:
+def walk_forward(panel: pd.DataFrame, h: str, feats: list[str], days: int) -> pd.DataFrame:
     """Test yılları boyunca örneklem dışı tahminler (her satırda gerçek sonuç ve fazla getiri)."""
     y, ex = f"y{h}", f"ex{h}"
     lab = panel.dropna(subset=[y])
@@ -151,7 +150,7 @@ def walk_forward(panel: pd.DataFrame, h: int, feats: list[str]) -> pd.DataFrame:
     for Y in range(TEST_START_YEAR, last_year + 1):
         cut = pd.Timestamp(f"{Y}-01-01")
         # gömme (embargo): hedef penceresi test yılına taşan eğitim satırlarını at
-        tr = lab[lab["date"] + pd.DateOffset(months=h) < cut]
+        tr = lab[lab["date"] + pd.Timedelta(days=int(days * 1.5) + 3) < cut]
         te = lab[lab["date"].dt.year == Y]
         if len(tr) < 500 or te.empty or tr[y].nunique() < 2:
             continue
@@ -205,7 +204,7 @@ def evaluate(oos: pd.DataFrame) -> tuple[dict, Calibrator | None, pd.DataFrame]:
     return metrics, iso, calib
 
 
-def fit_final(panel: pd.DataFrame, h: int, feats: list[str]):
+def fit_final(panel: pd.DataFrame, h: str, feats: list[str]):
     lab = panel.dropna(subset=[f"y{h}"])
     fs = usable(lab, feats)
     return _model().fit(lab[fs], lab[f"y{h}"]), fs
@@ -218,7 +217,7 @@ def expected_excess(calib: pd.DataFrame, p: np.ndarray) -> np.ndarray:
     return np.interp(p, c["tahmin"], c["ort_fazla_getiri"])
 
 
-def risk_table(close: pd.DataFrame, fx: pd.Series | None, horizons: dict[int, int]) -> pd.DataFrame:
+def risk_table(close: pd.DataFrame, fx: pd.Series | None, horizons: dict[str, int]) -> pd.DataFrame:
     """Güncel risk ölçüleri: oynaklık, ufka göre kötü senaryo (%5), 1 yıllık en büyük düşüş."""
     fxs = fx.reindex(close.index).ffill() if fx is not None else pd.Series(1.0, index=close.index)
     tl = close.mul(fxs, axis=0)
@@ -228,7 +227,7 @@ def risk_table(close: pd.DataFrame, fx: pd.Series | None, horizons: dict[int, in
         if len(p) < 260:
             continue
         r = p.pct_change().tail(252)
-        d = {"oynaklik": float(r.std() * np.sqrt(252)),
+        d = {"oynaklik": float(r.std() * np.sqrt(252)), "gunluk_oyn": float(r.std()),
              "dusus_1y": float((p.tail(252) / p.tail(252).cummax() - 1).min()),
              "fiyat": float(p.iloc[-1])}
         hist = ptl.tail(252 * 6)

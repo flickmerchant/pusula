@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pipeline.universe import HORIZONS, MARKETS, names, sectors
+from pipeline.universe import HORIZON_LABELS, HORIZONS, MARKETS, SHORT, names, sectors
 
 from . import signals as sg
 from . import ui
@@ -22,19 +22,26 @@ def render(market: str):
             "İlk çalıştırma tamamlanınca burada görünecek (Ayarlar sayfasında durumunu görebilirsin).", icon="⏳")
         return
     nm, sc = names(market), sectors(market)
+    if not d["names"].empty:  # günlükten eklenen hisseler
+        nm = {**dict(zip(d["names"]["ticker"], d["names"]["isim"])), **nm}
     idx_name = MARKETS[market]["index_name"]
     son = d["status"].get(f"son_veri_{market}", "?")
     st.caption(f"Son veri: {son} · Her hisse için soru: *önümüzdeki dönemde {idx_name} endeksinden de TL faizinden de "
                f"(hangisi daha çok kazandırdıysa) fazla kazandırır mı?*")
 
     c1, c2 = st.columns([2, 1])
-    h = c1.radio("Ufuk", list(HORIZONS), format_func=lambda x: f"{x} ay", horizontal=True, index=0, key=f"h_{market}")
+    avail = [k for k in HORIZONS if k in set(d["signals"]["ufuk"])]
+    h = c1.radio("Ufuk", avail, format_func=HORIZON_LABELS.get, horizontal=True,
+                 index=avail.index("1a") if "1a" in avail else 0, key=f"h_{market}")
     with_news = c2.toggle("Haber & duygu analizini dahil et", value=True, key=f"n_{market}")
     variant = "fiyat+haber" if with_news else "fiyat"
     prof = ui.profile()
 
     df = sg.table(d, h, variant, nm, sc)
     base = df["temel_oran"].iloc[0]
+    if h in SHORT:
+        st.warning("Kısa ufuk (1 gün / 1 hafta): fiyat hareketleri büyük ölçüde gürültüdür. Bu sinyalleri karar için değil, "
+                   "**kontrol** amaçlı kullan ve 'Sinyal güvenilirliği' sayfasından bu ufkun gerçekten işe yarayıp yaramadığına bak.", icon="⚠️")
     ev = d["eval"]
     evr = ev[(ev.ufuk == h) & (ev.varyant == variant)]
     if not evr.empty:
@@ -54,7 +61,7 @@ def render(market: str):
         "Olasılık": top["olasilik"].map(sg.fmt_pct),
         "Avantaj": top["avantaj"].map(lambda x: f"{x*100:+.0f} puan"),
         "Sinyal": top["sinyal"], "Risk": top["risk"],
-        f"Kötü senaryo ({h} ay)": top["kotu"].map(sg.fmt_pct),
+        f"Kötü senaryo ({HORIZON_LABELS[h]})": top["kotu"].map(sg.fmt_pct),
         "Haber tonu": top["haber_tonu"].map(lambda x: "–" if pd.isna(x) else ("🟢" if x > 0.15 else ("🔴" if x < -0.15 else "⚪")) + f" {x:+.2f}"),
     })
     st.dataframe(show, hide_index=True, width="stretch", height=min(38 * (len(show) + 1), 900))
@@ -97,12 +104,12 @@ def render(market: str):
     opts = list(df.sort_values("olasilik", ascending=False).index)
     t = st.selectbox("Hisse seç", opts, format_func=lambda x: f"{x.replace('.IS', '')} · {nm.get(x, '')}", key=f"t_{market}")
     rows = []
-    for hh in HORIZONS:
+    for hh in avail:
         for v, lab in [("fiyat+haber", "Haberli"), ("fiyat", "Habersiz")]:
             tt = sg.table(d, hh, v, nm, sc)
             if t in tt.index:
                 r = tt.loc[t]
-                rows.append({"Ufuk": f"{hh} ay", "Model": lab, "Olasılık": sg.fmt_pct(r["olasilik"]),
+                rows.append({"Ufuk": HORIZON_LABELS[hh], "Model": lab, "Olasılık": sg.fmt_pct(r["olasilik"]),
                              "Genel oran": sg.fmt_pct(r["temel_oran"]), "Sinyal": r["sinyal"],
                              "Kötü senaryo": sg.fmt_pct(r.get(f"kotu{hh}"))})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")

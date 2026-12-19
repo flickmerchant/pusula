@@ -22,7 +22,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from pipeline import gdelt, sentiment, stock_model  # noqa: E402
-from pipeline.universe import HORIZONS, MARKETS, names  # noqa: E402
+from pipeline.universe import HORIZONS, MARKETS, SHORT, names  # noqa: E402
 
 DATA = ROOT / "data"
 DATA.mkdir(exist_ok=True)
@@ -197,43 +197,77 @@ def train_market(market: str, close: pd.DataFrame, vol: pd.DataFrame, tl: pd.Ser
         s["month"] = pd.to_datetime(s["month"])
         news = s if news is None else news.merge(s, on=["ticker", "month"], how="outer")
 
-    # Bugünü de ay sonu gibi ekle ki güncel sinyal üretilebilsin
-    panel = stock_model.build_panel(close[stocks], vol.reindex(columns=stocks), idx, fx, tl, news, mkt_tone, HORIZONS)
+    stock_names = names(market)
+    long_h = {k: v for k, v in HORIZONS.items() if k not in SHORT}
+    short_h = {k: v for k, v in HORIZONS.items() if k in SHORT}
+    args = (close[stocks], vol.reindex(columns=stocks), idx, fx, tl, news, mkt_tone)
+    panels = {"ME": (stock_model.build_panel(*args, long_h, "ME"), long_h),
+              "W-FRI": (stock_model.build_panel(*args, short_h, "W-FRI"), short_h)}
     today = close.index[-1]
     variants = {"fiyat": stock_model.PRICE_FEATS, "fiyat+haber": stock_model.PRICE_FEATS + stock_model.NEWS_FEATS}
-    sig_rows, ev_rows, cal_rows, imp_rows = [], [], [], []
-    now = panel[panel.date == panel.date.max()].set_index("ticker")
-    for h in HORIZONS:
-        for vname, feats in variants.items():
-            oos = stock_model.walk_forward(panel, h, feats)
-            metrics, iso, calib = stock_model.evaluate(oos)
-            if not metrics:
-                continue
-            ev_rows.append({"piyasa": market, "ufuk": h, "varyant": vname, **metrics})
-            if not calib.empty:
-                cal_rows.append(calib.assign(piyasa=market, ufuk=h, varyant=vname))
-            model, fs = stock_model.fit_final(panel, h, feats)
-            p_raw = model.predict_proba(now[fs])[:, 1]
-            p = iso.predict(p_raw) if iso is not None else p_raw
-            base = metrics["temel_oran"]
-            exp = stock_model.expected_excess(calib, p)
-            for t, pi, ei in zip(now.index, p, exp):
-                sig_rows.append({"piyasa": market, "ticker": t, "ufuk": h, "varyant": vname,
-                                 "olasilik": float(pi), "temel_oran": base, "avantaj": float(pi - base),
-                                 "beklenen_fazla_getiri": float(ei)})
-    write(pd.DataFrame(sig_rows), f"signals_{market}")
+    sig_rows, ev_rows, cal_rows = [], [], []
+    for panel, hz in panels.values():
+        now = panel[panel.date == panel.date.max()].set_index("ticker")
+        for h, days in hz.items():
+            for vname, feats in variants.items():
+                oos = stock_model.walk_forward(panel, h, feats, days)
+                metrics, cal_model, calib = stock_model.evaluate(oos)
+                if not metrics:
+                    continue
+                ev_rows.append({"piyasa": market, "ufuk": h, "varyant": vname, **metrics})
+                if not calib.empty:
+                    cal_rows.append(calib.assign(piyasa=market, ufuk=h, varyant=vname))
+                model, fs = stock_model.fit_final(panel, h, feats)
+                p_raw = model.predict_proba(now[fs])[:, 1]
+                p = cal_model.predict(p_raw) if cal_model is not None else p_raw
+                base = metrics["temel_oran"]
+                exp = stock_model.expected_excess(calib, p)
+                for t, pi, ei in zip(now.index, p, exp):
+                    sig_rows.append({"piyasa": market, "ticker": t, "ufuk": h, "varyant": vname,
+                                     "olasilik": float(pi), "temel_oran": base, "avantaj": float(pi - base),
+                                     "beklenen_fazla_getiri": float(ei)})
+    sig = pd.DataFrame(sig_rows)
+    write(sig, f"signals_{market}")
     write(pd.DataFrame(ev_rows), f"eval_{market}")
     write(pd.concat(cal_rows) if cal_rows else pd.DataFrame(), f"calib_{market}")
+    # sinyal arşivi: alım günündeki sinyalle bugünkünü karşılaştırabilmek için
+    hist = read(f"sighist_{market}")
+    snap = sig.assign(tarih=pd.Timestamp(today).normalize())[["tarih", "ticker", "ufuk", "varyant", "olasilik", "avantaj"]]
+    hist = pd.concat([hist, snap]).drop_duplicates(["tarih", "ticker", "ufuk", "varyant"], keep="last") if not hist.empty else snap
+    hist = hist[pd.to_datetime(hist["tarih"]) >= pd.Timestamp(today) - pd.Timedelta(days=730)]
+    write(hist, f"sighist_{market}")
     risk = stock_model.risk_table(close[stocks], fx, HORIZONS).reset_index(names="ticker")
     write(risk, f"risk_{market}")
     recent = close[stocks + [m["index"]]].tail(260).reset_index(names="date")
     write(recent, f"prices_{market}")
+    write(pd.DataFrame({"ticker": list(stock_names), "isim": list(stock_names.values())}), f"names_{market}")
     STATUS[f"son_veri_{market}"] = str(today.date())
     return True
 
 
+def add_journal_tickers():
+    """Kullanıcının işlem günlüğündeki, evrende olmayan hisseleri bu çalıştırma için evrene ekler."""
+    f = DATA / "_gunluk.csv"  # iş akışı bu dosyayı 'gunluk' dalından getirir
+    if not f.exists():
+        return
+    try:
+        j = pd.read_csv(f)
+    except Exception:
+        return
+    for tur, market, suffix in [("BIST hisse", "TR", ".IS"), ("ABD hisse", "US", "")]:
+        have = {t for t, _, _ in MARKETS[market]["stocks"]}
+        for sym in j.loc[j["tur"] == tur, "sembol"].dropna().unique():
+            t = str(sym).upper().strip()
+            if suffix and not t.endswith(suffix):
+                t += suffix
+            if t not in have:
+                MARKETS[market]["stocks"].append((t, t.replace(".IS", ""), "Günlükten"))
+                log.info("Günlükten eklendi: %s", t)
+
+
 def main():
     only = sys.argv[1:] or list(MARKETS)
+    add_journal_tickers()
     tl = tl_rate()
     for market in only:
         log.info("==== %s ====", market)

@@ -30,6 +30,9 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: hf-models-v1
+      - name: İşlem günlüğünü getir (günlükteki hisseler de modellensin)
+        run: |
+          git fetch origin gunluk:refs/remotes/origin/gunluk 2>/dev/null && git show origin/gunluk:data/_gunluk.csv > data/_gunluk.csv || echo "Günlük yok"
       - name: Veri hattını çalıştır
         env:
           EVDS_API_KEY: ${{ secrets.EVDS_API_KEY }}

@@ -77,4 +77,52 @@ if model in m.index:
         f"en kötü düşüş {ui.pct(r['En büyük düşüş'])}. TL'yi çeyreklerin {ui.pct(beat, 0)}'ında yendi."
     )
 
+# ------------------------------------------------------------------ Haftalık kontrol
+st.subheader("📅 Günlük / haftalık kontrol")
+st.caption("Dağılım kararı 3 ayda bir verilir; bu bölüm aradaki dönemde her şeyin yolunda olup olmadığını kontrol eder.")
+d = p["daily"]
+rows, shocks = [], []
+for a in ["ALTIN", "BIST", "ABD", "USD"]:
+    s_ = d[a].dropna()
+    if len(s_) < 30:
+        continue
+    r_ = s_.pct_change().dropna().tail(252)
+    sd = r_.std()
+    d1 = s_.iloc[-1] / s_.iloc[-2] - 1
+    w1 = s_.iloc[-1] / s_.iloc[-6] - 1
+    band = 2 * sd * 5 ** 0.5
+    flag = "⚡ olağan dışı" if abs(w1) > band else "✅ normal"
+    if abs(w1) > band:
+        shocks.append(f"{config.ASSETS[a]} bu hafta {ui.pct(w1)}")
+    rows.append({"Varlık": config.ASSETS[a], "Bugün": ui.pct(d1), "Bu hafta": ui.pct(w1),
+                 "Normal haftalık aralık": f"±%{band*100:.1f}", "Durum": flag})
+if rows:
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    mix_w = sum(w[a] * (d[a].dropna().iloc[-1] / d[a].dropna().iloc[-6] - 1) for a in ["ALTIN", "BIST", "ABD", "USD"] if a in d)
+    mix_w += w["TL"] * ((1 + p["macro"]["FAIZ_YILLIK"].dropna().iloc[-1]) ** (7 / 365) - 1)
+    st.metric("Önerilen dağılım bu hafta", ui.pct(mix_w), help="Seçili modelin dağılımı bu hafta yaklaşık ne getirdi")
+
+# gerçek portföy ne kadar saptı?
+try:
+    from core import journal
+    jdf = journal.load()
+    if not jdf.empty:
+        ev_ = journal.evaluate(journal.positions(jdf), p)
+        ev_ = ev_[ev_["fiyat"].notna()] if "deger" in ev_ else ev_.iloc[0:0].assign(deger=[])
+        cur = ev_.groupby("sinif")["deger"].sum().reindex(list(config.ASSETS)).fillna(0)
+        if cur.sum() > 0:
+            drift = (cur / cur.sum() - pd.Series(w)).abs()
+            worst = drift.idxmax()
+            if drift.max() > 0.05:
+                st.warning(f"Gerçek portföyün önerilen dağılımdan saptı: en büyük fark **{config.ASSETS[worst]}** "
+                           f"({drift.max()*100:.0f} puan). Fark 5 puanı geçtiği için **erken yeniden dengeleme** düşünebilirsin "
+                           "(ayrıntı: Portföyüm sayfası).", icon="⚖️")
+            else:
+                st.success("Gerçek portföyün önerilen dağılıma yakın (tüm farklar 5 puanın altında).", icon="⚖️")
+except Exception as e:  # günlük okunamasa da ana sayfa çalışsın
+    st.caption(f"Portföy kontrolü yapılamadı: {e}")
+if shocks:
+    st.error("Bu hafta olağan dışı hareketler var: " + "; ".join(shocks) +
+             ". Tek başına dağılım değiştirme sebebi değil, ama Haber & Risk sayfasına göz at.", icon="⚡")
+
 st.info("Bu öneriler geçmiş verilerden istatistiksel çıkarımdır; gelecek için garanti vermez. Son kararı her zaman sen verirsin.", icon="ℹ️")

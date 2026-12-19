@@ -3,6 +3,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from core import signals as sg
+from pipeline.universe import HORIZON_LABELS, HORIZONS
 
 st.title("🎯 Sinyallere ne kadar güvenebilirim?")
 st.markdown(
@@ -16,8 +17,9 @@ if ev.empty:
     st.info("Değerlendirme verisi ilk gece çalışmasından sonra görünecek.")
     st.stop()
 
-t = ev.copy()
-t["Ufuk"] = t["ufuk"].map(lambda x: f"{x} ay")
+order = {k: i for i, k in enumerate(HORIZONS)}
+t = ev.copy().sort_values(["ufuk", "varyant"], key=lambda c: c.map(order) if c.name == "ufuk" else c)
+t["Ufuk"] = t["ufuk"].map(HORIZON_LABELS)
 t["Model"] = t["varyant"].map({"fiyat": "Habersiz", "fiyat+haber": "Haberli"})
 t["Genel oran"] = t["temel_oran"].map(sg.fmt_pct)
 t["En güvenilen %20"] = t["ust20_basari"].map(sg.fmt_pct)
@@ -38,7 +40,7 @@ with st.expander("Nasıl okunur?"):
 st.subheader("Model '%X' dediğinde gerçekte ne oldu?")
 cal = d["calib"]
 c1, c2 = st.columns(2)
-h = c1.selectbox("Ufuk", sorted(cal["ufuk"].unique()), format_func=lambda x: f"{x} ay")
+h = c1.selectbox("Ufuk", [k for k in HORIZONS if k in set(cal["ufuk"])], format_func=HORIZON_LABELS.get)
 fig = go.Figure()
 fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dot", color="gray"), name="Mükemmel uyum"))
 for v, col in [("fiyat", "#95a5a6"), ("fiyat+haber", "#2e86de")]:
