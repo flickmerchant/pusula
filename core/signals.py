@@ -1,0 +1,84 @@
+"""Gece çalışan veri hattının (pipeline/) data/ klasörüne yazdığı hisse sinyallerini okur ve yorumlar."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+
+# Profil -> sıralama ayarı. lam: oynaklık cezası (negatif = riskliye hafif öncelik), max_vol: oynaklık yüzdelik sınırı
+PROFILE_RANK = {
+    "Temkinli": {"lam": 0.15, "max_vol": 0.60, "aciklama": "Oynaklığı düşük, düşüşü sınırlı hisseler öne çıkar; en oynak %40 elenir."},
+    "Dengeli": {"lam": 0.05, "max_vol": 0.90, "aciklama": "Olasılık ve risk dengelenir; en oynak %10 elenir."},
+    "Cesur": {"lam": -0.03, "max_vol": 1.01, "aciklama": "Olasılığı yüksek olan seçilir; yüksek oynaklık hafifçe ödüllendirilir."},
+}
+
+
+@st.cache_data(ttl=1800)
+def load(market: str) -> dict:
+    def rd(n):
+        f = DATA / f"{n}_{market}.parquet"
+        return pd.read_parquet(f) if f.exists() else pd.DataFrame()
+
+    status = json.loads((DATA / "status.json").read_text()) if (DATA / "status.json").exists() else {}
+    return {k: rd(k) for k in ["signals", "eval", "calib", "risk", "prices", "headlines", "sent", "tone"]} | {"status": status}
+
+
+def label(edge: float) -> str:
+    if pd.isna(edge):
+        return "–"
+    if edge >= 0.10:
+        return "🟢 Güçlü Al"
+    if edge >= 0.04:
+        return "🟢 Al"
+    if edge > -0.04:
+        return "⚪ Tut / Nötr"
+    if edge > -0.10:
+        return "🟠 Azalt"
+    return "🔴 Uzak dur / Sat"
+
+
+def risk_level(pct: float) -> str:
+    if pd.isna(pct):
+        return "–"
+    return "Düşük" if pct < 0.34 else ("Orta" if pct < 0.67 else "Yüksek")
+
+
+def table(d: dict, h: int, variant: str, names: dict, sectors: dict) -> pd.DataFrame:
+    s = d["signals"]
+    if s.empty:
+        return pd.DataFrame()
+    s = s[(s.ufuk == h) & (s.varyant == variant)].set_index("ticker")
+    r = d["risk"].set_index("ticker") if not d["risk"].empty else pd.DataFrame(index=s.index)
+    df = s.join(r, how="left")
+    df["sirket"] = [names.get(t, t) for t in df.index]
+    df["sektor"] = [sectors.get(t, "") for t in df.index]
+    df["sinyal"] = df["avantaj"].map(label)
+    df["risk"] = df.get("oynaklik_yuzdelik", pd.Series(np.nan, index=df.index)).map(risk_level)
+    df["kotu"] = df.get(f"kotu{h}", np.nan)
+    sent = d["sent"]
+    if not sent.empty:
+        last = sent.sort_values("month").groupby("ticker").tail(1).set_index("ticker")["sent_mean"]
+        df["haber_tonu"] = last.reindex(df.index)
+    else:
+        df["haber_tonu"] = np.nan
+    return df
+
+
+def rank_for_profile(df: pd.DataFrame, profile: str, n: int = 25) -> pd.DataFrame:
+    cfg = PROFILE_RANK[profile]
+    vp = df.get("oynaklik_yuzdelik", pd.Series(0.5, index=df.index)).fillna(0.5)
+    d = df[vp <= cfg["max_vol"]].copy()
+    d["skor"] = d["avantaj"] - cfg["lam"] * vp.reindex(d.index)
+    return d.sort_values("skor", ascending=False).head(n)
+
+
+def fmt_pct(x, digits=0):
+    if pd.isna(x):
+        return "–"
+    s = f"{abs(x)*100:.{digits}f}".replace(".", ",")
+    return f"-%{s}" if x < 0 else f"%{s}"

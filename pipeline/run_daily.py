@@ -1,0 +1,240 @@
+"""Her gece GitHub Actions'ta çalışan ana iş.
+
+1) Fiyatları indirir  2) GDELT haber tonunu (haftada bir) günceller  3) Son haber başlıklarını çekip
+FinBERT / Türkçe BERT ile puanlar  4) Hisse modellerini eğitip test eder  5) Sonuçları data/ klasörüne yazar.
+
+Yerelde çalıştırma:  python -m pipeline.run_daily  (EVDS_API_KEY, FINNHUB_API_KEY ortam değişkenleriyle)
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from pipeline import gdelt, sentiment, stock_model  # noqa: E402
+from pipeline.universe import HORIZONS, MARKETS, names  # noqa: E402
+
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("daily")
+TONE_START = "2017-01-01"
+PRICE_START = "2012-01-01"
+STATUS: dict = {"baslangic": dt.datetime.utcnow().isoformat(), "adimlar": {}}
+
+
+def step(name):
+    def deco(fn):
+        def wrap(*a, **k):
+            t0 = time.time()
+            try:
+                out = fn(*a, **k)
+                STATUS["adimlar"][name] = f"ok ({time.time()-t0:.0f} sn)"
+                return out
+            except Exception as e:
+                log.exception("%s başarısız", name)
+                STATUS["adimlar"][name] = f"HATA: {type(e).__name__}: {str(e)[:200]}"
+                return None
+        return wrap
+    return deco
+
+
+def read(name: str) -> pd.DataFrame:
+    f = DATA / f"{name}.parquet"
+    return pd.read_parquet(f) if f.exists() else pd.DataFrame()
+
+
+def write(df: pd.DataFrame, name: str):
+    df.to_parquet(DATA / f"{name}.parquet", index=False)
+
+
+# ----------------------------------------------------------------------------
+@step("fiyatlar")
+def download_prices(market: str):
+    import yfinance as yf
+
+    m = MARKETS[market]
+    syms = [t for t, _, _ in m["stocks"]] + [m["index"]] + ([m["fx"]] if m["fx"] else [])
+    df = yf.download(syms, start=PRICE_START, auto_adjust=True, progress=False, threads=True, group_by="column")
+    close, vol = df["Close"].copy(), df["Volume"].copy()
+    close.index = pd.to_datetime(close.index).tz_localize(None)
+    vol.index = close.index
+    if market == "TR":  # BIST100'ün 2020'deki 100'e bölünmesini düzelt
+        from core.data import _fix_redenomination
+        close[m["index"]] = _fix_redenomination(close[m["index"]]).reindex(close.index)
+    return close, vol
+
+
+@step("tl_faizi")
+def tl_rate() -> pd.Series | None:
+    key = os.environ.get("EVDS_API_KEY")
+    if not key:
+        log.warning("EVDS_API_KEY yok: TL faizi engeli kullanılmayacak")
+        return None
+    from core import config
+    from core.data import _evds_series
+    s = _evds_series(config.EVDS_SERIES["FONLAMA"], key) / 100.0
+    return s
+
+
+@step("gdelt_ton")
+def update_tone(market: str, force: bool = False):
+    """Şirket başına aylık ton/haber hacmi. Eksik şirketler için 2017'den, diğerleri için son 4 ay."""
+    hist = read(f"tone_{market}")
+    meta_f = DATA / "tone_meta.json"
+    meta = json.loads(meta_f.read_text()) if meta_f.exists() else {}
+    last = meta.get(market)
+    if last and not force and (dt.date.today() - dt.date.fromisoformat(last)).days < 6:
+        log.info("Ton verisi güncel (%s), atlanıyor", last)
+        return hist
+    end = pd.Timestamp.today().normalize()
+    have = set(hist["ticker"]) if not hist.empty else set()
+    frames = []
+    items = [(t, n) for t, n, _ in MARKETS[market]["stocks"]] + [("__MARKET__", None)]
+    for t, n in items:
+        q = MARKETS[market]["market_query"] if t == "__MARKET__" else gdelt.company_query(n, market)
+        start = pd.Timestamp(TONE_START) if t not in have else end - pd.DateOffset(months=4)
+        d = gdelt.tone_and_volume(q, start, end)
+        if d.empty:
+            continue
+        d = d.reset_index().rename(columns={"index": "month"})
+        d["ticker"] = t
+        frames.append(d)
+    if frames:
+        new = pd.concat(frames)
+        hist = pd.concat([hist, new]).drop_duplicates(["ticker", "month"], keep="last") if not hist.empty else new
+        write(hist, f"tone_{market}")
+    meta[market] = dt.date.today().isoformat()
+    meta_f.write_text(json.dumps(meta))
+    return hist
+
+
+@step("son_basliklar")
+def recent_headlines(market: str) -> pd.DataFrame:
+    end = pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
+    start = end - pd.Timedelta(days=31)
+    rows = []
+    fkey = os.environ.get("FINNHUB_API_KEY")
+    for t, n, _ in MARKETS[market]["stocks"]:
+        if market == "US" and fkey:
+            try:
+                r = requests.get("https://finnhub.io/api/v1/company-news", timeout=20, params={
+                    "symbol": t.replace("-", "."), "from": str(start.date()), "to": str(end.date()), "token": fkey})
+                r.raise_for_status()
+                for it in r.json()[:40]:
+                    rows.append({"ticker": t, "date": pd.to_datetime(it["datetime"], unit="s"), "title": it.get("headline", ""),
+                                 "url": it.get("url", ""), "domain": it.get("source", ""), "language": "english"})
+                time.sleep(1.1)  # dakikada 60 istek sınırı
+                continue
+            except Exception as e:
+                log.warning("Finnhub %s: %s", t, e)
+        a = gdelt.articles(gdelt.company_query(n, market), start, end, max_records=40)
+        for _, r in a.iterrows():
+            rows.append({"ticker": t, **r.to_dict()})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df = df.drop_duplicates(["ticker", "title"])
+    df["sent"] = sentiment.score_titles(df)
+    return df
+
+
+def merge_sentiment(market: str, heads: pd.DataFrame | None):
+    """Bu ayın başlık duygusunu aylık geçmişe ekler (geçmiş, backfill işinden de dolar)."""
+    hist = read(f"sent_{market}")
+    if heads is None or heads.empty or heads["sent"].isna().all():
+        return hist
+    m = sentiment.monthly(heads)
+    hist = pd.concat([hist, m]).drop_duplicates(["ticker", "month"], keep="last") if not hist.empty else m
+    write(hist, f"sent_{market}")
+    return hist
+
+
+# ----------------------------------------------------------------------------
+@step("modeller")
+def train_market(market: str, close: pd.DataFrame, vol: pd.DataFrame, tl: pd.Series | None,
+                 tone: pd.DataFrame | None, sent: pd.DataFrame | None):
+    m = MARKETS[market]
+    idx = close[m["index"]]
+    fx = close[m["fx"]] if m["fx"] else None
+    stocks = [c for c in close.columns if c in names(market)]
+    news = None
+    mkt_tone = None
+    if tone is not None and not tone.empty:
+        tone = tone.copy()
+        tone["month"] = pd.to_datetime(tone["month"])
+        mkt = tone[tone.ticker == "__MARKET__"].set_index("month")["tone"]
+        mkt_tone = mkt if len(mkt) else None
+        news = tone[tone.ticker != "__MARKET__"][["ticker", "month", "tone", "articles"]]
+    if sent is not None and not sent.empty:
+        s = sent.copy()
+        s["month"] = pd.to_datetime(s["month"])
+        news = s if news is None else news.merge(s, on=["ticker", "month"], how="outer")
+
+    # Bugünü de ay sonu gibi ekle ki güncel sinyal üretilebilsin
+    panel = stock_model.build_panel(close[stocks], vol.reindex(columns=stocks), idx, fx, tl, news, mkt_tone, HORIZONS)
+    today = close.index[-1]
+    variants = {"fiyat": stock_model.PRICE_FEATS, "fiyat+haber": stock_model.PRICE_FEATS + stock_model.NEWS_FEATS}
+    sig_rows, ev_rows, cal_rows, imp_rows = [], [], [], []
+    now = panel[panel.date == panel.date.max()].set_index("ticker")
+    for h in HORIZONS:
+        for vname, feats in variants.items():
+            oos = stock_model.walk_forward(panel, h, feats)
+            metrics, iso, calib = stock_model.evaluate(oos)
+            if not metrics:
+                continue
+            ev_rows.append({"piyasa": market, "ufuk": h, "varyant": vname, **metrics})
+            if not calib.empty:
+                cal_rows.append(calib.assign(piyasa=market, ufuk=h, varyant=vname))
+            model, fs = stock_model.fit_final(panel, h, feats)
+            p_raw = model.predict_proba(now[fs])[:, 1]
+            p = iso.predict(p_raw) if iso is not None else p_raw
+            base = metrics["temel_oran"]
+            exp = stock_model.expected_excess(calib, p)
+            for t, pi, ei in zip(now.index, p, exp):
+                sig_rows.append({"piyasa": market, "ticker": t, "ufuk": h, "varyant": vname,
+                                 "olasilik": float(pi), "temel_oran": base, "avantaj": float(pi - base),
+                                 "beklenen_fazla_getiri": float(ei)})
+    write(pd.DataFrame(sig_rows), f"signals_{market}")
+    write(pd.DataFrame(ev_rows), f"eval_{market}")
+    write(pd.concat(cal_rows) if cal_rows else pd.DataFrame(), f"calib_{market}")
+    risk = stock_model.risk_table(close[stocks], fx, HORIZONS).reset_index(names="ticker")
+    write(risk, f"risk_{market}")
+    recent = close[stocks + [m["index"]]].tail(260).reset_index(names="date")
+    write(recent, f"prices_{market}")
+    STATUS[f"son_veri_{market}"] = str(today.date())
+    return True
+
+
+def main():
+    only = sys.argv[1:] or list(MARKETS)
+    tl = tl_rate()
+    for market in only:
+        log.info("==== %s ====", market)
+        res = download_prices(market)
+        if res is None:
+            continue
+        close, vol = res
+        tone = update_tone(market)
+        heads = recent_headlines(market)
+        if heads is not None and not heads.empty:
+            write(heads, f"headlines_{market}")
+        sent = merge_sentiment(market, heads)
+        train_market(market, close, vol, tl, tone, sent)
+    STATUS["bitis"] = dt.datetime.utcnow().isoformat()
+    (DATA / "status.json").write_text(json.dumps(STATUS, ensure_ascii=False, indent=1))
+    log.info("Durum: %s", STATUS)
+
+
+if __name__ == "__main__":
+    main()

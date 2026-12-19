@@ -1,0 +1,45 @@
+name: Gece veri ve model güncellemesi
+
+on:
+  schedule:
+    - cron: "37 22 * * 1-5"   # Pzt-Cuma 01:37 (TR saati): BIST ve ABD kapanışlarından sonra
+  workflow_dispatch: {}        # Actions sekmesinden elle de çalıştırılabilir
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-update
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-pipeline.txt
+      - name: Paketleri kur
+        run: pip install -r requirements-pipeline.txt
+      - name: Hugging Face modellerini önbellekten al
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-v1
+      - name: Veri hattını çalıştır
+        env:
+          EVDS_API_KEY: ${{ secrets.EVDS_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+        run: python -m pipeline.run_daily
+      - name: Sonuçları kaydet
+        run: |
+          git config user.name "pusula-bot"
+          git config user.email "pusula-bot@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet || git commit -m "Veri güncellemesi $(date -u +%Y-%m-%d)"
+          git pull --rebase -X theirs || true
+          git push

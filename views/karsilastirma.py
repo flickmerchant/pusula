@@ -2,7 +2,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from core import config, models, ui
+from core import backtest, config, models, ui
 
 p = ui.panel()
 prof = ui.profile()
@@ -15,7 +15,7 @@ st.markdown(
 
 bt = ui.load_backtest(p["returns"], p["macro"], prof)
 m = bt["metrics"].copy()
-kinds = {mm.name: mm.kind for mm in models.all_models()}
+kinds = {mm.name: mm.kind for mm in models.all_models()} | {backtest.SMART: "ML"}
 
 # Karne tablosu
 show = pd.DataFrame(index=m.index)
@@ -31,6 +31,27 @@ with st.expander("Bu ölçüler ne anlama geliyor?"):
         "- **Risk başına getiri:** TL faizinin üstünde kazanılan getirinin oynaklığa oranı (Sharpe). Yüksek = daha verimli.\n"
         "- **TL'yi yendiği çeyrek oranı:** 3 aylık dönemlerin yüzde kaçında para piyasasından iyi sonuç verdi."
     )
+
+# Fark gerçek mi?
+st.subheader("Fark gerçek mi, şans mı?")
+st.markdown(
+    "Her modelin aylık getirisinden kıyas modelinin getirisini çıkardık ve bu farkları **2.000 kez yeniden karıştırarak** "
+    "(6 aylık bloklarla bootstrap) şu soruyu sorduk: *Bu üstünlük tesadüf olabilir mi?*"
+)
+base_sel = st.radio("Kıyas", ["Eşit dağılım", "Hepsi TL"], horizontal=True)
+sig = bt["sig_esit"] if base_sel == "Eşit dağılım" else bt["sig_tl"]
+if not sig.empty:
+    def verdict(p):
+        return "🟢 Güçlü kanıt" if p >= 0.95 else ("🟡 Zayıf kanıt" if p >= 0.80 else ("⚪ Ayırt edilemiyor" if p >= 0.20 else "🔴 Muhtemelen daha kötü"))
+    sg_ = pd.DataFrame({
+        "Yıllık fark": sig["yillik_fark"].map(lambda x: f"{x*100:+.1f} puan"),
+        "%90 aralık": [f"{a*100:+.1f} / {b*100:+.1f}" for a, b in zip(sig["alt"], sig["ust"])],
+        "Daha iyi olma olasılığı": sig["olasilik_daha_iyi"].map(lambda x: ui.pct(x, 0)),
+        "Karar": sig["olasilik_daha_iyi"].map(verdict),
+    }).sort_values("Daha iyi olma olasılığı", ascending=False)
+    st.dataframe(sg_, width="stretch")
+    st.caption("%95 ve üstü: üstünlük tesadüfle açıklanamayacak kadar tutarlı. %80-95: işaret var ama kesin değil. "
+               "%90 aralık sıfırı içeriyorsa model kıyastan ayırt edilemiyor demektir.")
 
 # Büyüme eğrileri
 st.subheader("100 TL zamanla ne oldu?")

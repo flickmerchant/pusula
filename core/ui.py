@@ -32,13 +32,16 @@ def panel() -> dict:
 def load_backtest(rets: pd.DataFrame, macro: pd.DataFrame, profile: str) -> dict:
     bt = backtest.run_backtest(rets, macro, models.all_models(), profile)
     bt["metrics"] = backtest.metrics_table(bt, rets, macro)
+    bt["sig_esit"] = backtest.significance(bt["returns"], "Eşit dağılım (kıyas)")
+    bt["sig_tl"] = backtest.significance(bt["returns"], "Hepsi TL (kıyas)")
     bt.pop("features", None)
     return bt
 
 
 @st.cache_data(ttl=TTL, show_spinner="Güncel öneriler hesaplanıyor...")
 def load_recs(rets: pd.DataFrame, macro: pd.DataFrame, profile: str):
-    return backtest.current_recommendations(rets, macro, models.all_models(), profile)
+    bt = load_backtest(rets, macro, profile)
+    return backtest.current_recommendations(rets, macro, models.all_models(), profile, bt)
 
 
 @st.cache_data(ttl=TTL, show_spinner="Hisse verileri çekiliyor...")

@@ -11,6 +11,18 @@ for k, v in p["status"].items():
 for name, label in [("EVDS_API_KEY", "TCMB EVDS"), ("FINNHUB_API_KEY", "Finnhub"), ("MARKETAUX_API_KEY", "Marketaux (isteğe bağlı)")]:
     st.markdown(f"- **{label} anahtarı:** {'✅ tanımlı' if ui.secret(name) else '⚠️ eksik'}")
 
+st.subheader("Gece veri hattı (GitHub Actions)")
+import json
+from pathlib import Path
+_f = Path(__file__).resolve().parents[1] / "data" / "status.json"
+if _f.exists():
+    _s = json.loads(_f.read_text())
+    st.caption(f"Son çalışma: {_s.get('bitis', '?')[:16].replace('T', ' ')} (UTC)")
+    for k, v in _s.get("adimlar", {}).items():
+        st.markdown(f"- **{k}:** {'✅ ' if v.startswith('ok') else '❌ '}{v}")
+else:
+    st.info("Veri hattı henüz çalışmadı. GitHub'da reponun Actions sekmesinden 'Gece veri ve model güncellemesi' işini elle başlatabilirsin.")
+
 st.subheader("API anahtarları")
 st.markdown(
     "Kalıcı yöntem: Streamlit Cloud'da uygulamanın **Settings > Secrets** bölümüne şunu yapıştır "

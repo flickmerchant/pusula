@@ -18,9 +18,12 @@ with c2:
     model = st.selectbox("Hangi modelin önerisi?", names, index=default,
                          help="Varsayılan: tüm modellerin ortak kararı. Model Karşılaştırma sayfasında hangisinin geçmişte daha iyi olduğunu görebilirsin.")
     amount = st.number_input("Yatırım tutarın (₺)", min_value=0, value=100_000, step=10_000)
-    nxt = (t + pd.offsets.MonthEnd(config.REBALANCE_MONTHS))
-    st.metric("Veri tarihi", f"{t:%m/%Y}")
-    st.metric("Sonraki gözden geçirme", f"{nxt:%m/%Y}")
+    AY = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+    p1 = t + pd.offsets.MonthEnd(1)
+    p3 = t + pd.offsets.MonthEnd(config.REBALANCE_MONTHS)
+    st.metric("Son tamamlanan ay", f"{AY[t.month-1]} {t.year}")
+    st.metric("Öneri dönemi", f"{AY[p1.month-1]} – {AY[p3.month-1]} {p3.year}")
+    st.caption("Modeller yalnızca tamamlanmış ayları kullanır; yeni ay bitince öneri güncellenir.")
     st.caption(f"Risk profili: **{prof}** – {config.RISK_PROFILES[prof]['label']}")
 
 w = recs[model]["weights"]
@@ -46,6 +49,10 @@ agree = pd.DataFrame({
 })
 st.dataframe(agree, hide_index=True, width="stretch")
 st.caption("Modellerin ayrıştığı varlıklarda belirsizlik yüksek demektir. Orada pay büyütmek yerine temkinli kalmak mantıklı.")
+
+smart = recs.get("Akıllı Ensemble (performans ağırlıklı)", {}).get("info", {})
+if smart.get("tl_kaydirma", 0) > 0:
+    st.caption(f"Akıllı Ensemble, modeller ayrıştığı için riskli payın %{smart['tl_kaydirma']*100:.0f}'ini TL'ye kaydırıyor.")
 
 # Gerekçeler
 st.subheader("Neden bu dağılım?")

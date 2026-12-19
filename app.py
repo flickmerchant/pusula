@@ -17,6 +17,11 @@ pages = {
         st.Page("views/abd.py", title="ABD Borsası & Yapay Zeka", icon="🇺🇸"),
         st.Page("views/doviz.py", title="Döviz", icon="💵"),
     ],
+    "Hisse Sinyalleri": [
+        st.Page("views/hisse_tr.py", title="Türkiye hisseleri", icon="📈"),
+        st.Page("views/hisse_abd.py", title="ABD hisseleri", icon="🗽"),
+        st.Page("views/guvenilirlik.py", title="Sinyal güvenilirliği", icon="🎯"),
+    ],
     "Analiz": [
         st.Page("views/haber.py", title="Haber & Risk", icon="📰"),
         st.Page("views/karsilastirma.py", title="Model Karşılaştırma", icon="🤖"),
