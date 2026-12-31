@@ -1,14 +1,14 @@
 {
- "baslangic": "2026-12-30T02:58:59.077909",
+ "baslangic": "2026-12-31T03:01:04.173199",
  "adimlar": {
   "tl_faizi": "ok (2 sn)",
-  "fiyatlar": "ok (5 sn)",
-  "gdelt_ton": "ok (1214 sn)",
-  "son_basliklar": "ok (174 sn)",
-  "islem_dongusu": "ok (27 sn)",
-  "modeller": "ok (55 sn)"
+  "fiyatlar": "ok (4 sn)",
+  "gdelt_ton": "ok (1213 sn)",
+  "son_basliklar": "ok (165 sn)",
+  "islem_dongusu": "ok (26 sn)",
+  "modeller": "ok (52 sn)"
  },
- "son_veri_TR": "2026-12-29",
- "son_veri_US": "2026-12-29",
- "bitis": "2026-12-30T03:45:57.039202"
+ "son_veri_TR": "2026-12-30",
+ "son_veri_US": "2026-12-30",
+ "bitis": "2026-12-31T03:52:58.615881"
 }
